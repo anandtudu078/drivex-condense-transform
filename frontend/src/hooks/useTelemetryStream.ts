@@ -16,11 +16,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   isAlertRecord,
   isDlqRecord,
+  isDriverAction,
   isStreamEnvelope,
   isVehicleRecord,
   type AlertRecord,
   type ConnectionStatus,
   type DlqRecord,
+  type DriverAction,
   type StreamEnvelope,
   type StreamStats,
   type VehicleRecord,
@@ -28,6 +30,7 @@ import {
 
 export const ALERT_RING_SIZE = 25;
 export const DLQ_RING_SIZE = 20;
+export const ACTION_RING_SIZE = 25;
 const BASE_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 15000;
 const DEFAULT_STALE_MS = 15000;
@@ -48,6 +51,9 @@ export interface TelemetryStreamState {
   vehicles: VehicleRecord[];
   alerts: AlertRecord[];
   dlq: DlqRecord[];
+  actions: DriverAction[];
+  /** Most recent DISPATCH_ACK, used to confirm closed-loop interventions. */
+  lastAck: DriverAction | null;
   stats: StreamStats;
   lastMessageAt: number | null;
   attempts: number;
@@ -68,6 +74,8 @@ export interface StreamBuffers {
   vehicles: VehicleRecord[];
   alerts: AlertRecord[];
   dlq: DlqRecord[];
+  actions: DriverAction[];
+  lastAck: DriverAction | null;
   stats: StreamStats;
 }
 
@@ -78,6 +86,8 @@ export function applyEnvelope(current: StreamBuffers, frame: StreamEnvelope): St
         vehicles: (frame.vehicles ?? []).filter(isVehicleRecord),
         alerts: (frame.alerts ?? []).filter(isAlertRecord).slice(0, ALERT_RING_SIZE),
         dlq: (frame.dlq ?? []).filter(isDlqRecord).slice(0, DLQ_RING_SIZE),
+        actions: (frame.actions ?? []).filter(isDriverAction).slice(0, ACTION_RING_SIZE),
+        lastAck: current.lastAck,
         stats: frame.stats ?? current.stats,
       };
     }
@@ -108,6 +118,21 @@ export function applyEnvelope(current: StreamBuffers, frame: StreamEnvelope): St
         stats: frame.stats ?? current.stats,
       };
     }
+    case 'DRIVER_ALERT': {
+      if (!isDriverAction(frame.action)) return current;
+      return {
+        ...current,
+        actions: pushBounded(current.actions, frame.action, ACTION_RING_SIZE),
+      };
+    }
+    case 'DISPATCH_ACK': {
+      if (!isDriverAction(frame.dispatch)) return current;
+      return {
+        ...current,
+        actions: pushBounded(current.actions, frame.dispatch, ACTION_RING_SIZE),
+        lastAck: frame.dispatch,
+      };
+    }
     default:
       return current;
   }
@@ -128,6 +153,8 @@ export function useTelemetryStream(options: TelemetryStreamOptions): TelemetrySt
     vehicles: [],
     alerts: [],
     dlq: [],
+    actions: [],
+    lastAck: null,
     stats: EMPTY_STATS,
   });
   const [lastMessageAt, setLastMessageAt] = useState<number | null>(null);
@@ -278,6 +305,8 @@ export function useTelemetryStream(options: TelemetryStreamOptions): TelemetrySt
     vehicles: buffers.vehicles,
     alerts: buffers.alerts,
     dlq: buffers.dlq,
+    actions: buffers.actions,
+    lastAck: buffers.lastAck,
     stats: buffers.stats,
     lastMessageAt,
     attempts,

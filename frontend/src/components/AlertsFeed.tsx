@@ -1,6 +1,7 @@
 import { Badge } from './ui/Badge';
 import { EmptyState } from './ui/EmptyState';
 import { eventLabel, formatRelative, formatSpeed, severityTone } from '../lib/format';
+import { Icon } from './ui/Icon';
 import type { AlertRecord } from '../lib/types';
 
 export interface AlertsFeedProps {
@@ -14,6 +15,7 @@ export function AlertsFeed({ alerts, onSelect, now }: AlertsFeedProps) {
     if (alerts.length === 0) {
         return (
             <EmptyState
+                icon="shield"
                 title="No critical alerts"
                 hint="The alert topic is quiet. Alerts appear here the moment the transform flags a CRITICAL or WARNING event."
             />
@@ -31,12 +33,11 @@ export function AlertsFeed({ alerts, onSelect, now }: AlertsFeedProps) {
                             <div className="feed__title">
                                 <button
                                     type="button"
-                                    className="btn btn--ghost"
-                                    style={{ padding: '1px 6px' }}
+                                    className="vehicle-link feed__vid"
                                     onClick={() => onSelect(a.vehicle_id)}
                                     title="Open vehicle detail"
                                 >
-                                    <span className="feed__vid">{a.vehicle_id}</span>
+                                    {a.vehicle_id}
                                 </button>
                                 <Badge tone={tone}>{String(a.severity ?? 'ALERT')}</Badge>
                                 <Badge tone="neutral">{eventLabel(a.event_type)}</Badge>
@@ -50,6 +51,7 @@ export function AlertsFeed({ alerts, onSelect, now }: AlertsFeedProps) {
                         <time className="feed__time" dateTime={a.received_at}>
                             {formatRelative(a.received_at, now)}
                         </time>
+                        <Icon name="chevron" size={13} className="feed__chevron" />
                     </article>
                 );
             })}

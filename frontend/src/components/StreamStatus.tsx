@@ -1,5 +1,5 @@
-import type { ConnectionStatus, StreamStats } from '../lib/types';
 import { formatInteger } from '../lib/format';
+import type { ConnectionStatus, StreamStats } from '../lib/types';
 
 const STATUS_LABEL: Record<ConnectionStatus, string> = {
     connecting: 'Connecting',
@@ -11,29 +11,29 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
 export interface StreamStatusProps {
     status: ConnectionStatus;
     stats: StreamStats;
+    /** Smoothed messages-per-second rate. */
+    rate?: number;
     attempts?: number;
-    /** Milliseconds until the next reconnect attempt, when reconnecting. */
-    nextRetryMs?: number | null;
 }
 
-/** Connection pill plus the running clean/alert/DLQ counters from the bridge. */
-export function StreamStatus({ status, stats, attempts = 0, nextRetryMs = null }: StreamStatusProps) {
-    const label = STATUS_LABEL[status];
-    const retryHint =
-        status === 'reconnecting' && attempts > 0
-            ? ` · try ${attempts}${nextRetryMs && nextRetryMs > 0 ? ` in ${Math.ceil(nextRetryMs / 1000)}s` : ''}`
-            : '';
+/** Compact live pill: connection state plus the current ingest rate. */
+export function StreamStatus({ status, stats, rate = 0, attempts = 0 }: StreamStatusProps) {
+    const live = status === 'live';
+    const label = live ? `Live ${rate.toFixed(1)}Hz` : STATUS_LABEL[status];
+    const title =
+        `${STATUS_LABEL[status]}${attempts > 0 ? ` · attempt ${attempts}` : ''} · ` +
+        `${formatInteger(stats.clean_count)} clean · ${formatInteger(stats.alert_count)} alerts · ` +
+        `${formatInteger(stats.dlq_count)} dlq`;
+
     return (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span className={`status status--${status}`} role="status" aria-live="polite">
-                <span className="status__dot" aria-hidden="true" />
-                {label}
-                {retryHint}
-            </span>
-            <span className="status" title="Messages consumed by the API bridge">
-                clean {formatInteger(stats.clean_count)} · alerts {formatInteger(stats.alert_count)} · dlq{' '}
-                {formatInteger(stats.dlq_count)}
-            </span>
-        </div>
+        <span
+            className={`status status--${status}`}
+            role="status"
+            aria-live="polite"
+            title={title}
+        >
+            <span className="status__dot" aria-hidden="true" />
+            {label}
+        </span>
     );
 }

@@ -94,6 +94,10 @@ export function eventLabel(eventType: string | undefined): string {
       return 'Crash impact';
     case 'FATIGUE_CHECK':
       return 'Fatigue check';
+    case 'ENGINE_OVERHEAT':
+      return 'Engine overheat';
+    case 'LOW_BATTERY':
+      return 'Low battery';
     default:
       return eventType ? String(eventType) : 'Unknown';
   }

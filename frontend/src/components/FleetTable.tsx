@@ -1,8 +1,9 @@
 import { memo } from 'react';
 import { Badge } from './ui/Badge';
 import { EmptyState } from './ui/EmptyState';
+import { Icon } from './ui/Icon';
 import { ScoreBar } from './ui/ScoreBar';
-import { sortVehicles, type SortDirection, type SortKey } from '../lib/fleet';
+import { isFatigued, sortVehicles, type SortDirection, type SortKey } from '../lib/fleet';
 import {
     eventLabel,
     formatDuration,
@@ -23,16 +24,16 @@ export interface FleetTableProps {
 }
 
 interface Column {
-    key: SortKey;
+    key?: SortKey;
     label: string;
-    numeric?: boolean;
 }
 
 const COLUMNS: Column[] = [
     { key: 'vehicle_id', label: 'Vehicle' },
-    { key: 'safety_score', label: 'Safety score', numeric: true },
-    { key: 'speed_kmh', label: 'Speed', numeric: true },
-    { key: 'drive_duration_mins', label: 'Drive time', numeric: true },
+    { key: 'safety_score', label: 'Safety score' },
+    { key: 'speed_kmh', label: 'Speed' },
+    { key: 'drive_duration_mins', label: 'Drive time' },
+    { label: 'Risk' },
     { key: 'updated_at', label: 'Updated' },
 ];
 
@@ -44,18 +45,19 @@ interface RowProps {
 }
 
 const FleetRow = memo(function FleetRow({ v, selected, onSelect, now }: RowProps) {
+    const fatigued = isFatigued(v);
     return (
         <tr className={selected ? 'is-selected' : undefined}>
             <td>
                 <button
                     type="button"
-                    className="btn btn--ghost"
-                    style={{ padding: '2px 8px' }}
+                    className="vehicle-link"
                     onClick={() => onSelect(v.vehicle_id)}
+                    title="Open vehicle detail"
                 >
-                    <span className="mono">{v.vehicle_id}</span>
+                    {v.vehicle_id}
                 </button>
-                <div className="feed__meta" style={{ marginTop: 2 }}>
+                <div className="cell-sub">
                     {v.vehicle_type} · {v.weather} · {eventLabel(v.event_type)}
                 </div>
             </td>
@@ -63,14 +65,17 @@ const FleetRow = memo(function FleetRow({ v, selected, onSelect, now }: RowProps
                 <ScoreBar score={v.safety_score} risk={v.risk_level} />
             </td>
             <td className="num">
-                {formatSpeed(v.speed_kmh)} <span className="feed__meta">km/h</span>
+                {formatSpeed(v.speed_kmh)}
+                <span className="cell-unit">km/h</span>
             </td>
-            <td className="num">{formatDuration(v.drive_duration_mins)}</td>
+            <td className="num" style={fatigued ? { color: 'var(--warn)' } : undefined}>
+                {formatDuration(v.drive_duration_mins)}
+            </td>
             <td>
                 <Badge tone={riskTone(v.risk_level)}>{v.risk_level}</Badge>
-                <div className="feed__meta" style={{ marginTop: 2 }}>
-                    {formatRelative(v.updated_at, now)}
-                </div>
+            </td>
+            <td>
+                <span className="cell-time">{formatRelative(v.updated_at, now)}</span>
             </td>
         </tr>
     );
@@ -89,6 +94,7 @@ export function FleetTable({
     if (vehicles.length === 0) {
         return (
             <EmptyState
+                icon="vehicle"
                 title="No vehicles match"
                 hint="Telemetry appears here as soon as the clean topic delivers a record for the current filter."
             />
@@ -106,17 +112,35 @@ export function FleetTable({
                 <thead>
                     <tr>
                         {COLUMNS.map((c) => {
-                            const active = sortKey === c.key;
+                            const active = c.key !== undefined && sortKey === c.key;
+                            const ariaSort = active
+                                ? sortDirection === 'asc'
+                                    ? 'ascending'
+                                    : 'descending'
+                                : c.key
+                                  ? 'none'
+                                  : undefined;
                             return (
-                                <th key={c.key} scope="col" aria-sort={active ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}>
-                                    <button type="button" onClick={() => onSort(c.key)}>
-                                        {c.label}
-                                        {active && (
-                                            <span className="table__sort" aria-hidden="true">
-                                                {sortDirection === 'asc' ? '▲' : '▼'}
-                                            </span>
-                                        )}
-                                    </button>
+                                <th key={c.label} scope="col" aria-sort={ariaSort}>
+                                    {c.key ? (
+                                        <button type="button" onClick={() => onSort(c.key as SortKey)}>
+                                            {c.label}
+                                            {active && (
+                                                <Icon
+                                                    className="table__sort"
+                                                    name={
+                                                        sortDirection === 'asc'
+                                                            ? 'arrow-up'
+                                                            : 'arrow-down'
+                                                    }
+                                                    size={11}
+                                                    strokeWidth={2.2}
+                                                />
+                                            )}
+                                        </button>
+                                    ) : (
+                                        c.label
+                                    )}
                                 </th>
                             );
                         })}

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Badge } from './ui/Badge';
-import { ScoreBar } from './ui/ScoreBar';
+import { Icon } from './ui/Icon';
+import { ScoreRing } from './ui/ScoreRing';
 import { Sparkline } from './ui/Sparkline';
 import { alertsForVehicle, isFatigued, scoreTrend } from '../lib/fleet';
 import {
@@ -107,26 +108,55 @@ export function VehicleDrawer({ vehicle, alerts, onClose, now }: VehicleDrawerPr
                 aria-label={`Vehicle ${vehicle.vehicle_id} detail`}
             >
                 <header className="drawer__head">
-                    <div style={{ flex: 1 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
                         <div className="mono" style={{ fontSize: 14, fontWeight: 700 }}>
                             {vehicle.vehicle_id}
                         </div>
                         <div className="feed__meta">
-                            {vehicle.vehicle_type} · {vehicle.weather} · updated {formatRelative(vehicle.updated_at, now)}
+                            {vehicle.vehicle_type} · {vehicle.weather} · updated{' '}
+                            {formatRelative(vehicle.updated_at, now)}
                         </div>
                     </div>
-                    <Badge tone={riskTone(vehicle.risk_level)}>{vehicle.risk_level} RISK</Badge>
-                    <button type="button" className="btn btn--ghost btn--icon" onClick={onClose} aria-label="Close detail">
-                        ✕
+                    <Badge tone={riskTone(vehicle.risk_level)}>{vehicle.risk_level} risk</Badge>
+                    <button
+                        type="button"
+                        className="btn btn--ghost btn--icon"
+                        onClick={onClose}
+                        aria-label="Close detail"
+                    >
+                        <Icon name="close" size={15} />
                     </button>
                 </header>
 
                 <div className="drawer__body">
                     <section className="drawer__section">
                         <h4>Safety score</h4>
-                        <ScoreBar score={vehicle.safety_score} risk={vehicle.risk_level} />
-                        <div style={{ marginTop: 10 }}>
-                            <Sparkline values={trend} label={`Safety score trend for ${vehicle.vehicle_id}`} />
+                        <div className="score-hero">
+                            <ScoreRing
+                                score={vehicle.safety_score}
+                                risk={vehicle.risk_level}
+                                size={78}
+                                stroke={6}
+                            />
+                            <div className="score-hero__meta">
+                                <div className="score-hero__label">Current event</div>
+                                <div style={{ marginTop: 5, fontSize: 15, fontWeight: 700 }}>
+                                    {eventLabel(vehicle.event_type)}
+                                </div>
+                                {fatigued && (
+                                    <div className="score-hero__risk">
+                                        <Badge tone="warn" title="Drive time >= 120 minutes">
+                                            Fatigue threshold
+                                        </Badge>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                        <div style={{ marginTop: 12 }}>
+                            <Sparkline
+                                values={trend}
+                                label={`Safety score trend for ${vehicle.vehicle_id}`}
+                            />
                         </div>
                     </section>
 
@@ -135,33 +165,20 @@ export function VehicleDrawer({ vehicle, alerts, onClose, now }: VehicleDrawerPr
                         <div className="grid-2">
                             <div className="stat">
                                 <div className="stat__k">Speed</div>
-                                <div className="stat__v">{formatSpeed(vehicle.speed_kmh)} km/h</div>
+                                <div className="stat__v">
+                                    {formatSpeed(vehicle.speed_kmh)}{' '}
+                                    <span className="cell-unit">km/h</span>
+                                </div>
                             </div>
                             <div className="stat">
                                 <div className="stat__k">Drive time</div>
-                                <div className="stat__v">{formatDuration(vehicle.drive_duration_mins)}</div>
+                                <div className="stat__v">
+                                    {formatDuration(vehicle.drive_duration_mins)}
+                                </div>
                             </div>
                             <div className="stat">
                                 <div className="stat__k">Net G</div>
                                 <div className="stat__v">{formatNumber(vehicle.g_net, 2)}</div>
-                            </div>
-                            <div className="stat">
-                                <div className="stat__k">Event</div>
-                                <div className="stat__v" style={{ fontSize: 13 }}>
-                                    {eventLabel(vehicle.event_type)}
-                                </div>
-                            </div>
-                            <div className="stat">
-                                <div className="stat__k">accel X</div>
-                                <div className="stat__v">{formatNumber(vehicle.accel_x, 2)}</div>
-                            </div>
-                            <div className="stat">
-                                <div className="stat__k">accel Y</div>
-                                <div className="stat__v">{formatNumber(vehicle.accel_y, 2)}</div>
-                            </div>
-                            <div className="stat">
-                                <div className="stat__k">accel Z</div>
-                                <div className="stat__v">{formatNumber(vehicle.accel_z, 2)}</div>
                             </div>
                             <div className="stat">
                                 <div className="stat__k">Severity</div>
@@ -169,33 +186,55 @@ export function VehicleDrawer({ vehicle, alerts, onClose, now }: VehicleDrawerPr
                                     {String(vehicle.severity ?? 'NORMAL')}
                                 </div>
                             </div>
-                        </div>
-                        {fatigued && (
-                            <div style={{ marginTop: 10 }}>
-                                <Badge tone="warn" title="Drive time >= 120 minutes">
-                                    Fatigue threshold reached
-                                </Badge>
+                            <div className="stat">
+                                <div className="stat__k">Accel X</div>
+                                <div className="stat__v">{formatNumber(vehicle.accel_x, 2)}</div>
                             </div>
-                        )}
+                            <div className="stat">
+                                <div className="stat__k">Accel Y</div>
+                                <div className="stat__v">{formatNumber(vehicle.accel_y, 2)}</div>
+                            </div>
+                            <div className="stat">
+                                <div className="stat__k">Accel Z</div>
+                                <div className="stat__v">{formatNumber(vehicle.accel_z, 2)}</div>
+                            </div>
+                            <div className="stat">
+                                <div className="stat__k">Event</div>
+                                <div className="stat__v" style={{ fontSize: 13 }}>
+                                    {eventLabel(vehicle.event_type)}
+                                </div>
+                            </div>
+                        </div>
                     </section>
 
                     <section className="drawer__section">
                         <h4>Recent alerts ({history.length})</h4>
                         {history.length === 0 ? (
-                            <p className="feed__meta">No alerts recorded for this vehicle in the current window.</p>
+                            <p className="feed__meta">
+                                No alerts recorded for this vehicle in the current window.
+                            </p>
                         ) : (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                                 {history.map((a, i) => {
                                     const tone = severityTone(a.severity);
                                     return (
-                                        <div key={`${a.received_at}-${i}`} className={`feed__item feed__item--${tone}`}>
+                                        <div
+                                            key={`${a.received_at}-${i}`}
+                                            className={`feed__item feed__item--${tone}`}
+                                        >
                                             <div className="feed__main">
                                                 <div className="feed__title">
-                                                    <Badge tone={tone}>{String(a.severity ?? 'ALERT')}</Badge>
-                                                    <Badge tone="neutral">{eventLabel(a.event_type)}</Badge>
+                                                    <Badge tone={tone}>
+                                                        {String(a.severity ?? 'ALERT')}
+                                                    </Badge>
+                                                    <Badge tone="neutral">
+                                                        {eventLabel(a.event_type)}
+                                                    </Badge>
                                                 </div>
                                                 <div className="feed__meta">
-                                                    {typeof a.speed_kmh === 'number' ? `${formatSpeed(a.speed_kmh)} km/h` : 'speed n/a'}
+                                                    {typeof a.speed_kmh === 'number'
+                                                        ? `${formatSpeed(a.speed_kmh)} km/h`
+                                                        : 'speed n/a'}
                                                 </div>
                                             </div>
                                             <time className="feed__time" dateTime={a.received_at}>

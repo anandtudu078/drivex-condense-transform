@@ -1,69 +1,94 @@
+import type { RefObject } from 'react';
 import type { ResolvedTheme } from '../hooks/useTheme';
+import { Icon } from './ui/Icon';
 
-export type TabKey = 'fleet' | 'alerts' | 'dlq';
+export type WorkspaceRole = 'manager' | 'driver';
 
 export interface AppHeaderProps {
-    tab: TabKey;
-    onTab: (tab: TabKey) => void;
-    counts: { fleet: number; alerts: number; dlq: number };
+    query: string;
+    onQueryChange: (query: string) => void;
+    onSubmitSearch: () => void;
+    searchRef: RefObject<HTMLInputElement>;
     theme: ResolvedTheme;
     onToggleTheme: () => void;
     status: React.ReactNode;
+    role: WorkspaceRole;
+    onRoleChange: (role: WorkspaceRole) => void;
 }
 
-const TABS: Array<{ key: TabKey; label: string; hint: string }> = [
-    { key: 'fleet', label: 'Fleet', hint: 'f' },
-    { key: 'alerts', label: 'Alerts', hint: 'a' },
-    { key: 'dlq', label: 'Dead-letter', hint: 'd' },
-];
-
-/** Sticky top bar: brand, tab switcher, live status and theme toggle. */
+/** Top bar: bracketed brand, global vehicle search, live pill, theme toggle. */
 export function AppHeader({
-    tab,
-    onTab,
-    counts,
+    query,
+    onQueryChange,
+    onSubmitSearch,
+    searchRef,
     theme,
     onToggleTheme,
     status,
+    role,
+    onRoleChange,
 }: AppHeaderProps) {
     return (
         <header className="app-header">
             <div className="brand">
-                <span className="brand__dot" aria-hidden="true" />
-                <span>DriveX</span>
-                <span className="brand__sub">Fleet Control</span>
+                <span className="brand__bracket" aria-hidden="true">[</span>
+                <span className="brand__mark" aria-hidden="true">
+                    <Icon name="pulse" size={15} strokeWidth={2.2} />
+                </span>
+                <span className="brand__name">DriveX</span>
+                <span className="brand__bracket" aria-hidden="true">]</span>
             </div>
 
-            <nav className="tabs" role="tablist" aria-label="Dashboard sections">
-                {TABS.map((t) => (
-                    <button
-                        key={t.key}
-                        type="button"
-                        role="tab"
-                        className="tabs__btn"
-                        aria-selected={tab === t.key}
-                        title={`${t.label} (${t.hint})`}
-                        onClick={() => onTab(t.key)}
-                    >
-                        {t.label}
-                        {counts[t.key] > 0 && <span className="tabs__count">{counts[t.key]}</span>}
-                    </button>
-                ))}
-            </nav>
+            <div className="ask">
+                <Icon name="search" size={15} className="ask__icon" />
+                <input
+                    ref={searchRef}
+                    className="ask__input"
+                    type="search"
+                    value={query}
+                    aria-label="Search vehicles, corridors, weather or events"
+                    placeholder="Ask DriveX…"
+                    onChange={(e) => onQueryChange(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') onSubmitSearch();
+                    }}
+                />
+                <kbd className="ask__kbd" aria-hidden="true">/</kbd>
+            </div>
 
-            <div className="header__spacer" />
+            <div className="role-switch" role="group" aria-label="Workspace">
+                <button
+                    type="button"
+                    className="role-switch__btn"
+                    aria-pressed={role === 'manager'}
+                    onClick={() => onRoleChange('manager')}
+                >
+                    <Icon name="activity" size={13} />
+                    Manager Hub
+                </button>
+                <button
+                    type="button"
+                    className="role-switch__btn role-switch__btn--driver"
+                    aria-pressed={role === 'driver'}
+                    onClick={() => onRoleChange('driver')}
+                >
+                    <Icon name="vehicle" size={13} />
+                    Driver Co-Pilot
+                </button>
+            </div>
 
-            {status}
-
-            <button
-                type="button"
-                className="btn btn--ghost btn--icon"
-                onClick={onToggleTheme}
-                aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-                title="Toggle theme"
-            >
-                {theme === 'dark' ? '☀' : '☾'}
-            </button>
+            <div className="header__right">
+                {status}
+                <button
+                    type="button"
+                    className="btn btn--ghost btn--icon"
+                    onClick={onToggleTheme}
+                    aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+                    title="Toggle theme"
+                >
+                    <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={16} />
+                </button>
+            </div>
         </header>
     );
 }

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Badge } from './ui/Badge';
 import { EmptyState } from './ui/EmptyState';
+import { Icon } from './ui/Icon';
 import { groupDlq } from '../lib/fleet';
 import { formatRelative, truncate } from '../lib/format';
 import type { DlqRecord } from '../lib/types';
@@ -22,6 +23,7 @@ export function DlqPanel({ entries, now }: DlqPanelProps) {
     if (groups.length === 0) {
         return (
             <EmptyState
+                icon="shield"
                 title="Dead-letter queue is empty"
                 hint="No malformed telemetry has been routed to the DLQ. Every inbound record passed schema validation."
             />
@@ -47,9 +49,12 @@ export function DlqPanel({ entries, now }: DlqPanelProps) {
                             <time className="feed__time" dateTime={new Date(g.latest.ingest_ts_ms).toISOString()}>
                                 {formatRelative(g.latest.ingest_ts_ms, now)}
                             </time>
-                            <span aria-hidden="true" className="table__sort">
-                                {isOpen ? '▾' : '▸'}
-                            </span>
+                            <Icon
+                                name="chevron"
+                                size={13}
+                                className="dlq-row__chevron"
+                                style={{ transform: isOpen ? 'rotate(90deg)' : undefined }}
+                            />
                         </button>
                         {isOpen && (
                             <pre className="dlq-row__payload">{truncate(g.latest.raw_payload, 1200)}</pre>
