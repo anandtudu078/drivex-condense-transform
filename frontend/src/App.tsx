@@ -109,7 +109,12 @@ export function App() {
                 theme={theme.resolved}
                 onToggleTheme={theme.toggle}
                 status={
-                    <StreamStatus status={stream.status} stats={stream.stats} attempts={stream.attempts} />
+                    <StreamStatus
+                        status={stream.status}
+                        stats={stream.stats}
+                        attempts={stream.attempts}
+                        nextRetryMs={stream.nextRetryMs}
+                    />
                 }
             />
 
