@@ -420,7 +420,27 @@ npm test
 npm run build
 ```
 
-Current expected result: **27 backend tests**, **32 frontend tests**, clean typecheck, successful production build.
+Current expected result: **27 backend tests**, **36 frontend tests**, clean typecheck, successful production build.
+
+### End-to-end smoke test
+
+`scripts/smoke_e2e.py` drives a running stack over real HTTP and a real WebSocket: health probes, routes, snapshot, history, `POST /api/intervene`, `POST /api/vehicles/{id}/alert`, and one socket session covering `INITIAL_SNAPSHOT`, telemetry, the client keepalive `PING`, `DISPATCH_ACK` and `HEARTBEAT`.
+
+```bash
+# local dev stack (uvicorn on :8000, Vite on :5173)
+python scripts/smoke_e2e.py
+
+# deployed stack (Vercel dashboard talking to Render)
+python scripts/smoke_e2e.py \
+  --api https://<service>.onrender.com \
+  --web https://<project>.vercel.app \
+  --ws  wss://<service>.onrender.com/ws/telemetry
+
+# hold the socket open to prove a free Render instance does not idle out
+python scripts/smoke_e2e.py --watch-seconds 1200 --api https://<service>.onrender.com ...
+```
+
+It exits non-zero if any check fails. Vehicle-dependent checks are reported as `SKIP` rather than failing when the fleet is empty, and a Kafka deployment that has ingested zero clean records is flagged explicitly.
 
 ---
 
