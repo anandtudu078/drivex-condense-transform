@@ -4,6 +4,9 @@
  * Responsibilities:
  *  - open the WebSocket, keep it alive, and reconnect with jittered
  *    exponential backoff when it drops
+ *  - send a small keepalive frame periodically so a host that spins idle
+ *    services down (Render's free plan, for instance) stays awake while the
+ *    dashboard is open
  *  - treat every inbound frame as untrusted input and validate it
  *  - merge INITIAL_SNAPSHOT wholesale, upsert TELEMETRY_UPDATE by vehicle_id
  *  - keep bounded rings for alerts and DLQ (mirrors the backend's deque
@@ -34,6 +37,14 @@ export const ACTION_RING_SIZE = 25;
 const BASE_BACKOFF_MS = 1000;
 const MAX_BACKOFF_MS = 15000;
 const DEFAULT_STALE_MS = 15000;
+/**
+ * Inbound silence that spins a Render free web service down is 15 minutes.
+ * Frames the browser only *receives* do not count, so the client sends this
+ * harmless heartbeat every 30s. It costs nothing when nobody is watching and
+ * avoids the 24/7 instance-hour burn of an external uptime pinger.
+ */
+export const KEEPALIVE_MS = 30000;
+const KEEPALIVE_FRAME = '{"type":"PING"}';
 
 export interface TelemetryStreamOptions {
   /** WebSocket path, resolved from VITE_WS_PATH. */
@@ -164,6 +175,7 @@ export function useTelemetryStream(options: TelemetryStreamOptions): TelemetrySt
   const socketRef = useRef<WebSocket | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const watchdogRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const keepaliveRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const attemptsRef = useRef(0);
   const disposedRef = useRef(false);
   const lastMessageRef = useRef<number | null>(null);
@@ -178,6 +190,10 @@ export function useTelemetryStream(options: TelemetryStreamOptions): TelemetrySt
       clearInterval(watchdogRef.current);
       watchdogRef.current = null;
     }
+    if (keepaliveRef.current) {
+      clearInterval(keepaliveRef.current);
+      keepaliveRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
@@ -187,6 +203,24 @@ export function useTelemetryStream(options: TelemetryStreamOptions): TelemetrySt
       setStatus('offline');
       return;
     }
+
+    const stopKeepalive = () => {
+      if (keepaliveRef.current) {
+        clearInterval(keepaliveRef.current);
+        keepaliveRef.current = null;
+      }
+    };
+
+    const sendKeepalive = () => {
+      const socket = socketRef.current;
+      if (!socket || socket.readyState !== 1 /* WebSocket.OPEN */) return;
+      try {
+        socket.send(KEEPALIVE_FRAME);
+      } catch {
+        // The socket closed between the readyState check and send; onclose
+        // drives the reconnect.
+      }
+    };
 
     const connect = () => {
       if (disposedRef.current) return;
@@ -207,6 +241,8 @@ export function useTelemetryStream(options: TelemetryStreamOptions): TelemetrySt
         attemptsRef.current = 0;
         setAttempts(0);
         setStatus('live');
+        stopKeepalive();
+        keepaliveRef.current = setInterval(sendKeepalive, KEEPALIVE_MS);
       };
 
       socket.onmessage = (event: MessageEvent) => {
@@ -231,6 +267,7 @@ export function useTelemetryStream(options: TelemetryStreamOptions): TelemetrySt
       socket.onclose = () => {
         if (disposedRef.current) return;
         socketRef.current = null;
+        stopKeepalive();
         scheduleReconnect();
       };
     };
