@@ -12,22 +12,65 @@ const TRACK_ZOOM = 13;
 const ESRI = (service: string) =>
     `https://server.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/{z}/{y}/{x}`;
 
-// Esri's Canvas basemaps need no API key, and the reference layer adds the
-// road/area labels that keep the map readable when zoomed in.
-const TILES: Record<ResolvedTheme, { base: string; labels: string }> = {
-    dark: {
-        base: ESRI('Canvas/World_Dark_Gray_Base'),
-        labels: ESRI('Canvas/World_Dark_Gray_Reference'),
-    },
-    light: {
-        base: ESRI('Canvas/World_Light_Gray_Base'),
-        labels: ESRI('Canvas/World_Light_Gray_Reference'),
-    },
-};
+const CARTO_DARK = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
 
-const ATTRIBUTION =
+type BasemapStyle = 'streets' | 'satellite';
+
+interface TileSource {
+    url: string;
+    options?: L.TileLayerOptions;
+}
+
+interface Basemap {
+    layers: TileSource[];
+    attribution: string;
+    maxNativeZoom: number;
+}
+
+const ESRI_ROADS =
     'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> ' +
-    '&mdash; Esri, DeLorme, NAVTEQ';
+    '&mdash; Esri, HERE, Garmin, USGS, OpenStreetMap contributors';
+
+const ESRI_IMAGERY =
+    'Imagery &copy; <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> ' +
+    '&mdash; Esri, Maxar, Earthstar Geographics';
+
+const OSM_CARTO =
+    '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> ' +
+    'contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noreferrer">CARTO</a>';
+
+/**
+ * Full-colour basemaps rather than the old flat gray canvas: Esri's street map
+ * reads like a consumer map product, CARTO's dark style keeps that in dark
+ * mode, and satellite imagery is offered as a second style. None need a key.
+ */
+function basemap(theme: ResolvedTheme, style: BasemapStyle): Basemap {
+    if (style === 'satellite') {
+        return {
+            attribution: ESRI_IMAGERY,
+            maxNativeZoom: 19,
+            layers: [
+                { url: ESRI('World_Imagery') },
+                {
+                    url: ESRI('Reference/World_Boundaries_and_Places'),
+                    options: { zIndex: 2 },
+                },
+            ],
+        };
+    }
+    if (theme === 'dark') {
+        return {
+            attribution: OSM_CARTO,
+            maxNativeZoom: 20,
+            layers: [{ url: CARTO_DARK, options: { subdomains: 'abcd' } }],
+        };
+    }
+    return {
+        attribution: ESRI_ROADS,
+        maxNativeZoom: 19,
+        layers: [{ url: ESRI('World_Street_Map') }],
+    };
+}
 
 const FILTERS: Array<{ key: RiskFilter; label: string }> = [
     { key: 'ALL', label: 'All' },
@@ -93,9 +136,9 @@ export interface LiveMapProps {
 }
 
 /**
- * Real street map (OpenStreetMap tiles via CARTO) with live vehicle markers
- * and corridor overlays. Leaflet is used imperatively so marker updates at
- * stream rate never re-create the map or trigger React churn.
+ * Multi-style basemap (Esri streets, CARTO dark, Esri satellite) with live
+ * vehicle markers and corridor overlays. Leaflet is used imperatively so
+ * marker updates at stream rate never re-create the map or trigger React churn.
  */
 export function LiveMap({
     vehicles,
@@ -115,6 +158,7 @@ export function LiveMap({
     const onSelectRef = useRef(onSelect);
     const [follow, setFollow] = useState(false);
     const [radar, setRadar] = useState(false);
+    const [style, setStyle] = useState<BasemapStyle>('streets');
     const [tilesFailed, setTilesFailed] = useState(false);
 
     onSelectRef.current = onSelect;
@@ -152,7 +196,8 @@ export function LiveMap({
         };
     }, []);
 
-    // Basemap follows the app theme; tiles are the only network dependency.
+    // Basemap follows the app theme and the chosen map style; tiles are the
+    // only network dependency.
     useEffect(() => {
         const map = mapRef.current;
         if (!map) return;
@@ -162,37 +207,39 @@ export function LiveMap({
             tileRef.current = null;
         }
 
+        const config = basemap(theme, style);
         let failed = false;
         let errors = 0;
-        const base = L.tileLayer(TILES[theme].base, {
-            attribution: ATTRIBUTION,
-            maxNativeZoom: 16,
-            maxZoom: 18,
-            detectRetina: false,
-        });
-        base.on('tileerror', () => {
-            errors += 1;
-            if (errors >= 4 && !failed) {
-                failed = true;
-                setTilesFailed(true);
+        const layers = config.layers.map((source, index) => {
+            const layer = L.tileLayer(source.url, {
+                attribution: index === 0 ? config.attribution : undefined,
+                maxNativeZoom: config.maxNativeZoom,
+                maxZoom: 18,
+                detectRetina: true,
+                ...source.options,
+            });
+            if (index === 0) {
+                layer.on('tileerror', () => {
+                    errors += 1;
+                    if (errors >= 4 && !failed) {
+                        failed = true;
+                        setTilesFailed(true);
+                    }
+                });
+                layer.on('tileload', () => {
+                    errors = 0;
+                    if (failed) {
+                        failed = false;
+                        setTilesFailed(false);
+                    }
+                });
             }
+            return layer;
         });
-        base.on('tileload', () => {
-            errors = 0;
-            if (failed) {
-                failed = false;
-                setTilesFailed(false);
-            }
-        });
-        const labels = L.tileLayer(TILES[theme].labels, {
-            maxNativeZoom: 16,
-            maxZoom: 18,
-            detectRetina: false,
-        });
-        const group = L.layerGroup([base, labels]);
+        const group = L.layerGroup(layers);
         group.addTo(map);
         tileRef.current = group;
-    }, [theme]);
+    }, [theme, style]);
 
     // Corridor geometry from the bridge.
     useEffect(() => {
@@ -344,6 +391,30 @@ export function LiveMap({
                 )}
 
                 <div className="map__controls">
+                    {!radar && (
+                        <span className="map__styles" role="group" aria-label="Basemap">
+                            <button
+                                type="button"
+                                className={`map__ctl${style === 'streets' ? ' is-on' : ''}`}
+                                aria-pressed={style === 'streets'}
+                                onClick={() => setStyle('streets')}
+                                title="Street map"
+                            >
+                                <Icon name="map" size={12} />
+                                Map
+                            </button>
+                            <button
+                                type="button"
+                                className={`map__ctl${style === 'satellite' ? ' is-on' : ''}`}
+                                aria-pressed={style === 'satellite'}
+                                onClick={() => setStyle('satellite')}
+                                title="Satellite imagery"
+                            >
+                                <Icon name="globe" size={12} />
+                                Satellite
+                            </button>
+                        </span>
+                    )}
                     <button
                         type="button"
                         className={`map__ctl${radar ? ' is-on' : ''}`}
