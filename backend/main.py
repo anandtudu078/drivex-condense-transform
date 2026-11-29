@@ -136,8 +136,10 @@ class FleetState:
 
     def ingest_alert(self, data: Dict[str, Any]) -> Dict[str, Any]:
         self.stats["alert_count"] += 1
-        ent = {**data, "received_at": utcnow().isoformat()}
-        live = self.vehicles.get(str(data.get("vehicle_id", "")))
+        now_iso = utcnow().isoformat()
+        ent = {**data, "received_at": now_iso}
+        vid = str(data.get("vehicle_id") or "")
+        live = self.vehicles.get(vid)
         if live:
             ent.update({
                 "safety_score": live.get("safety_score"),
@@ -146,8 +148,38 @@ class FleetState:
                 "score_reasons": live.get("score_reasons", []),
                 "dispatch": live.get("dispatch"),
             })
+        elif vid and "lat" in data and "lon" in data:
+            self.rolling[vid].append(data)
+            sc, reasons = evaluate_score(self.rolling[vid], data)
+            self.score_history[vid].append(sc)
+            trend = compute_risk_trend(self.score_history[vid])
+            risk = risk_level_for(sc)
+            rec = {
+                **data,
+                "vehicle_id": vid,
+                "safety_score": sc,
+                "risk_level": risk,
+                "risk_trend": trend,
+                "score_reasons": reasons or data.get("alert_reasons") or data.get("risk_flags") or [],
+                "dispatch": build_dispatch(risk, reasons, data),
+                "updated_at": now_iso,
+            }
+            self.vehicles[vid] = rec
+            self.history[vid].append({
+                "t": now_iso,
+                "speed_kmh": round(float(data.get("speed_kmh", 0) or 0), 1),
+                "g_net": round(float(data.get("g_net", 0) or 0), 3),
+                "safety_score": sc,
+            })
+            ent.update({
+                "safety_score": sc,
+                "risk_level": risk,
+                "risk_trend": trend,
+                "score_reasons": rec["score_reasons"],
+                "dispatch": rec["dispatch"],
+            })
         self.alerts.appendleft(ent)
-        self.last_message_at = ent["received_at"]
+        self.last_message_at = now_iso
         return {"type": "CRITICAL_ALERT", "alert": ent, "stats": dict(self.stats)}
 
     def ingest_dlq(self, data: Dict[str, Any]) -> Dict[str, Any]:
