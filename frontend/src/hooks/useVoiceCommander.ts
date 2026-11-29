@@ -2,6 +2,9 @@
  * Native Voice Commander: Web Speech recognition for commands plus speech
  * synthesis for dispatcher feedback. No third-party voice service.
  *
+ * The spoken language follows the operator's language setting; commands are
+ * understood in English, Hindi, Hinglish, Tamil, Telugu and Punjabi.
+ *
  * Commands:
  *   "Show high risk" / "High risk vehicles"  → filter + spoken IDs
  *   "Show all" / "Reset"                     → clear filter + selection
@@ -10,7 +13,14 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { speakText } from '../lib/audio';
 import type { RiskFilter } from '../lib/fleet';
+import {
+    matchesVoiceIntent,
+    phrasesFor,
+    speechLang,
+    type Language,
+} from '../lib/i18n';
 import type {
     AlertRecord,
     DlqRecord,
@@ -65,6 +75,7 @@ export interface VoiceCommanderOptions {
     alerts: AlertRecord[];
     dlq: DlqRecord[];
     stats: StreamStats;
+    language: Language;
     onRiskFilter: (risk: RiskFilter) => void;
     onSelect: (vehicleId: string) => void;
     onClear: () => void;
@@ -90,20 +101,21 @@ export function useVoiceCommander(options: VoiceCommanderOptions): VoiceCommande
     const optionsRef = useRef(options);
     optionsRef.current = options;
 
+    const { language } = options;
+    const phrases = useMemo(() => phrasesFor(language), [language]);
+
     const [listening, setListening] = useState(false);
     const [transcript, setTranscript] = useState('');
     const [interim, setInterim] = useState('');
     const [response, setResponse] = useState('');
 
-    const speak = useCallback((text: string) => {
-        setResponse(text);
-        if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = 'en-IN';
-        utterance.rate = 1.02;
-        window.speechSynthesis.speak(utterance);
-    }, []);
+    const speak = useCallback(
+        (text: string) => {
+            setResponse(text);
+            speakText(text, language);
+        },
+        [language],
+    );
 
     const handleCommand = useCallback(
         (raw: string) => {
@@ -120,44 +132,48 @@ export function useVoiceCommander(options: VoiceCommanderOptions): VoiceCommande
                 const dispatch = v.dispatch;
                 const intervention =
                     dispatch && dispatch.priority !== 'NONE' && dispatch.directive
-                        ? ` Active intervention: ${dispatch.directive}`
-                        : ' No intervention active.';
-                return (
-                    `${v.vehicle_id}. Speed ${Math.round(v.speed_kmh)} kilometres per hour. ` +
-                    `Safety score ${Math.round(v.safety_score)} out of 100. ` +
-                    `${String(v.risk_level).toLowerCase()} risk, trend ${String(v.risk_trend ?? 'STABLE').toLowerCase()}.` +
-                    intervention
+                        ? dispatch.directive
+                        : null;
+                return phrases.vehicleStatus(
+                    v.vehicle_id,
+                    Math.round(v.speed_kmh),
+                    Math.round(v.safety_score),
+                    (v.risk_level === 'HIGH' || v.risk_level === 'LOW'
+                        ? v.risk_level
+                        : 'MEDIUM') as 'HIGH' | 'MEDIUM' | 'LOW',
+                    (v.risk_trend ?? 'STABLE') as 'RISING' | 'RECOVERING' | 'STABLE',
+                    intervention,
                 );
             };
 
-            if (/(high[\s-]?risk|show high|high risk vehicles)/.test(text)) {
+            if (matchesVoiceIntent(text, language, 'highRisk')) {
                 current.onRiskFilter('HIGH');
                 const high = current.vehicles.filter((v) => v.risk_level === 'HIGH');
                 speak(
                     high.length
-                        ? `${high.length} high risk vehicle${high.length === 1 ? '' : 's'}: ${high
-                              .slice(0, 6)
-                              .map((v) => v.vehicle_id)
-                              .join(', ')}.`
-                        : 'No high risk vehicles right now.',
+                        ? phrases.highRiskList(
+                              high.length,
+                              high.slice(0, 6).map((v) => v.vehicle_id),
+                          )
+                        : phrases.noHighRisk,
                 );
                 return;
             }
 
-            if (/(show all|reset|clear filter|all vehicles)/.test(text)) {
+            if (matchesVoiceIntent(text, language, 'showAll')) {
                 current.onRiskFilter('ALL');
                 current.onClear();
-                speak(`Showing all ${current.vehicles.length} vehicles.`);
+                speak(phrases.showAll(current.vehicles.length));
                 return;
             }
 
-            if (vehicle && /(status|check|inspect|details|report)/.test(text)) {
+            if (vehicle && matchesVoiceIntent(text, language, 'vehicle')) {
                 current.onSelect(vehicle.vehicle_id);
                 speak(describe(vehicle));
                 return;
             }
 
-            if (/(fleet status|fleet|alerts|summary|status)/.test(text)) {
+            if (matchesVoiceIntent(text, language, 'fleet')) {
                 const high = current.vehicles.filter((v) => v.risk_level === 'HIGH').length;
                 const average = current.vehicles.length
                     ? Math.round(
@@ -166,9 +182,13 @@ export function useVoiceCommander(options: VoiceCommanderOptions): VoiceCommande
                       )
                     : 0;
                 speak(
-                    `${current.vehicles.length} active vehicles. ${high} high risk. ` +
-                        `${current.alerts.length} recent alerts. ${current.dlq.length} quarantined packets. ` +
-                        `Average fleet health ${average} out of 100.`,
+                    phrases.fleetSummary(
+                        current.vehicles.length,
+                        high,
+                        current.alerts.length,
+                        current.dlq.length,
+                        average,
+                    ),
                 );
                 return;
             }
@@ -179,17 +199,15 @@ export function useVoiceCommander(options: VoiceCommanderOptions): VoiceCommande
                 return;
             }
 
-            speak(
-                'Command not recognised. Try show high risk, status of a vehicle, fleet status, or show all.',
-            );
+            speak(phrases.notRecognised);
         },
-        [speak],
+        [language, phrases, speak],
     );
 
     useEffect(() => {
         if (!Ctor) return;
         const recognition = new Ctor();
-        recognition.lang = 'en-IN';
+        recognition.lang = speechLang(language);
         recognition.continuous = false;
         recognition.interimResults = true;
 
@@ -216,7 +234,7 @@ export function useVoiceCommander(options: VoiceCommanderOptions): VoiceCommande
             setListening(false);
             setInterim('');
             if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-                setResponse('Microphone access was blocked. Allow it in the browser to use voice commands.');
+                setResponse(phrases.micBlocked);
             }
         };
 
@@ -232,7 +250,7 @@ export function useVoiceCommander(options: VoiceCommanderOptions): VoiceCommande
             }
             recognitionRef.current = null;
         };
-    }, [Ctor, handleCommand]);
+    }, [Ctor, handleCommand, language, phrases]);
 
     useEffect(() => {
         return () => {

@@ -53,13 +53,35 @@ export function playChime(): void {
   }
 }
 
-export function speakText(text: string): void {
+import { speechLang, type Language } from './i18n';
+
+/** Pick a system voice whose language matches the requested tag when possible. */
+function voiceFor(tag: string): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices?.() ?? [];
+  const wanted = tag.toLowerCase();
+  const base = wanted.split('-')[0];
+  return (
+    voices.find((voice) => voice.lang?.replace('_', '-').toLowerCase() === wanted) ??
+    voices.find((voice) => voice.lang?.toLowerCase().startsWith(base)) ??
+    null
+  );
+}
+
+/**
+ * Speak text in the selected language. Falls back to the closest available
+ * system voice; the browser may still read the text with a default voice when
+ * the language pack is not installed.
+ */
+export function speakText(text: string, language: Language = 'en'): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-IN';
-    utterance.rate = 1.02;
+    utterance.lang = speechLang(language);
+    const voice = voiceFor(utterance.lang);
+    if (voice) utterance.voice = voice;
+    utterance.rate = language === 'en' ? 1.02 : 0.98;
     utterance.pitch = 1;
     window.speechSynthesis.speak(utterance);
   } catch {

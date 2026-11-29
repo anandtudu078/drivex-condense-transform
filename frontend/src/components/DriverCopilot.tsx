@@ -7,6 +7,7 @@ import {
     safeSpeedLimit,
 } from '../lib/driver';
 import { formatSpeed, formatDuration, riskTone, titleCase } from '../lib/format';
+import { phrasesFor, speechLang, vocabularyFor, type Language } from '../lib/i18n';
 import type { DriverAction, RiskTrend, VehicleRecord } from '../lib/types';
 import { Badge } from './ui/Badge';
 import { EmptyState } from './ui/EmptyState';
@@ -79,6 +80,8 @@ export interface DriverCopilotProps {
         action?: string,
     ) => Promise<DriverAction>;
     lastAck: DriverAction | null;
+    /** Spoken language for pinches, acknowledgements and voice input. */
+    language: Language;
 }
 
 /** In-cab HUD: glanceable speed, safety and fatigue with hands-free audio. */
@@ -88,7 +91,9 @@ export function DriverCopilot({
     onSelect,
     onIntervene,
     lastAck,
+    language,
 }: DriverCopilotProps) {
+    const phrases = phrasesFor(language);
     const [btReady, setBtReady] = useState(true);
     const [ackState, setAckState] = useState<AckState>('idle');
     const [ackError, setAckError] = useState<string | null>(null);
@@ -114,13 +119,13 @@ export function DriverCopilot({
                 'DRIVER_ACKNOWLEDGED',
             );
             setAckState('sent');
-            setVoiceNote('Compliance posted. Reducing speed.');
-            if (btReady) speakText('Acknowledged. Reducing speed.');
+            setVoiceNote(phrases.compliancePosted);
+            if (btReady) speakText(phrases.acknowledged, language);
         } catch (err) {
             setAckState('error');
             setAckError(err instanceof Error ? err.message : 'Could not post compliance');
         }
-    }, [vehicle, onIntervene, btReady]);
+    }, [vehicle, onIntervene, btReady, phrases, language]);
 
     acknowledgeRef.current = () => {
         void acknowledge();
@@ -130,7 +135,7 @@ export function DriverCopilot({
     useEffect(() => {
         if (!Ctor) return;
         const recognition = new Ctor();
-        recognition.lang = 'en-IN';
+        recognition.lang = speechLang(language);
         recognition.continuous = false;
         recognition.interimResults = false;
         recognition.onresult = (event) => {
@@ -139,10 +144,11 @@ export function DriverCopilot({
                 transcript += event.results[i][0]?.transcript ?? '';
             }
             const text = transcript.trim();
-            if (/acknowledg|copy that|understood/i.test(text)) {
+            const ackWords = vocabularyFor(language).acknowledge;
+            if (ackWords.some((word) => text.toLowerCase().includes(word))) {
                 acknowledgeRef.current();
             } else if (text) {
-                setVoiceNote(`Heard “${text}” — say “acknowledged”.`);
+                setVoiceNote(phrasesFor(language).heard(text));
             }
         };
         recognition.onend = () => setListening(false);
@@ -150,8 +156,8 @@ export function DriverCopilot({
             setListening(false);
             setVoiceNote(
                 event.error === 'not-allowed'
-                    ? 'Microphone blocked — allow it to use voice acknowledgment.'
-                    : 'Voice acknowledgment is unavailable right now.',
+                    ? phrasesFor(language).micBlocked
+                    : phrasesFor(language).voiceUnavailable,
             );
         };
         recognitionRef.current = recognition;
@@ -166,7 +172,7 @@ export function DriverCopilot({
             }
             recognitionRef.current = null;
         };
-    }, [Ctor]);
+    }, [Ctor, language]);
 
     // Zero-touch audio pinch when the selected vehicle turns HIGH risk.
     useEffect(() => {
@@ -187,14 +193,17 @@ export function DriverCopilot({
                 playChime();
                 const reason = vehicle.score_reasons?.[0] ?? 'Unsafe driving detected.';
                 speakText(
-                    `Warning. High risk on ${vehicle.vehicle_id}. ${Math.round(
-                        vehicle.speed_kmh,
-                    )} kilometres per hour. ${reason} Reduce speed now.`,
+                    phrases.highRisk(
+                        vehicle.vehicle_id,
+                        Math.round(vehicle.speed_kmh),
+                        reason,
+                    ),
+                    language,
                 );
             }
         }
         prevRiskRef.current = vehicle.risk_level;
-    }, [vehicle, btReady]);
+    }, [vehicle, btReady, phrases, language]);
 
     // A new dispatch command for this vehicle also triggers the pinch.
     useEffect(() => {
@@ -207,24 +216,26 @@ export function DriverCopilot({
         if (btReady) {
             playChime();
             speakText(
-                `Dispatch command for ${vehicle.vehicle_id}. ${
-                    lastAck.directive ?? lastAck.message
-                }`,
+                phrases.dispatch(
+                    vehicle.vehicle_id,
+                    lastAck.directive ?? lastAck.message,
+                ),
+                language,
             );
         }
-    }, [lastAck, vehicle, btReady]);
+    }, [lastAck, vehicle, btReady, phrases, language]);
 
     const handleTestVoice = () => {
         primeAudio();
         playChime();
-        speakText('DriveX co-pilot audio check. You are connected and ready.');
-        setAudioNote('Test chime and voice prompt sent.');
+        speakText(phrases.audioCheck, language);
+        setAudioNote(phrases.testSent);
         setBtReady(true);
     };
 
     const startVoice = () => {
         if (!recognitionRef.current || listening) return;
-        setVoiceNote('Listening for “acknowledged”…');
+        setVoiceNote(phrases.listening);
         try {
             recognitionRef.current.start();
             setListening(true);

@@ -11,6 +11,7 @@ import { VehicleDetails } from './components/VehicleDetails';
 import { EmptyState } from './components/ui/EmptyState';
 import { useHotkeys } from './hooks/useHotkeys';
 import { useTelemetryStream } from './hooks/useTelemetryStream';
+import { useLanguage } from './hooks/useLanguage';
 import { useTheme } from './hooks/useTheme';
 import { useMessageRate, useRoutes, useSpeedHistory } from './hooks/useDashboardData';
 import { useVoiceCommander } from './hooks/useVoiceCommander';
@@ -27,6 +28,7 @@ import type { DriverAction, VehicleRecord } from './lib/types';
 export function App() {
     const stream = useTelemetryStream({ url: resolveWsUrl(), staleMs: STALE_MS });
     const theme = useTheme();
+    const { language, setLanguage } = useLanguage();
 
     const [role, setRole] = useState<WorkspaceRole>('manager');
     const [query, setQuery] = useState('');
@@ -110,6 +112,7 @@ export function App() {
         alerts: stream.alerts,
         dlq: stream.dlq,
         stats: stream.stats,
+        language,
         onRiskFilter: setRisk,
         onSelect: selectVehicle,
         onClear: () => {
@@ -133,6 +136,8 @@ export function App() {
                 onToggleTheme={theme.toggle}
                 role={role}
                 onRoleChange={setRole}
+                language={language}
+                onLanguageChange={setLanguage}
                 status={
                     <StreamStatus
                         status={stream.status}
@@ -151,6 +156,7 @@ export function App() {
                         onSelect={selectVehicle}
                         onIntervene={handleIntervene}
                         lastAck={stream.lastAck}
+                        language={language}
                     />
                 </main>
             ) : (

@@ -332,6 +332,56 @@ main {
   gap: 8px;
 }
 
+/* --------------------------- voice-language select ------------------------- */
+
+.lang-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.lang-select:hover,
+.lang-select:focus-within {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.lang-select__icon {
+  display: inline-flex;
+  flex: none;
+}
+
+.lang-select__input {
+  max-width: 104px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  outline: none;
+}
+
+.lang-select__input option {
+  background: var(--surface);
+  color: var(--text);
+}
+
+@media (max-width: 720px) {
+  .lang-select__input {
+    max-width: 84px;
+  }
+}
+
 /* --------------------------------- buttons -------------------------------- */
 
 .btn {

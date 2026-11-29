@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import type { ResolvedTheme } from '../hooks/useTheme';
+import { LANGUAGES, type Language } from '../lib/i18n';
 import { Icon } from './ui/Icon';
 
 export type WorkspaceRole = 'manager' | 'driver';
@@ -14,6 +15,9 @@ export interface AppHeaderProps {
     status: React.ReactNode;
     role: WorkspaceRole;
     onRoleChange: (role: WorkspaceRole) => void;
+    /** Spoken language for voice commands and in-cab audio. */
+    language: Language;
+    onLanguageChange: (language: Language) => void;
 }
 
 /** Top bar: bracketed brand, global vehicle search, live pill, theme toggle. */
@@ -27,6 +31,8 @@ export function AppHeader({
     status,
     role,
     onRoleChange,
+    language,
+    onLanguageChange,
 }: AppHeaderProps) {
     return (
         <header className="app-header">
@@ -79,6 +85,26 @@ export function AppHeader({
 
             <div className="header__right">
                 {status}
+                <label className="lang-select">
+                    <span className="lang-select__icon" aria-hidden="true">
+                        <Icon name="globe" size={15} />
+                    </span>
+                    <select
+                        className="lang-select__input"
+                        value={language}
+                        aria-label="Voice language"
+                        title="Language spoken by the co-pilot and voice commands"
+                        onChange={(event) =>
+                            onLanguageChange(event.target.value as Language)
+                        }
+                    >
+                        {LANGUAGES.map((entry) => (
+                            <option key={entry.id} value={entry.id}>
+                                {entry.native}
+                            </option>
+                        ))}
+                    </select>
+                </label>
                 <button
                     type="button"
                     className="btn btn--ghost btn--icon"

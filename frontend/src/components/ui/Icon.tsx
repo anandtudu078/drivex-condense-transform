@@ -26,6 +26,7 @@ export type IconName =
   | 'map'
   | 'sparkles'
   | 'target'
+  | 'globe'
   | 'mic';
 
 const PATHS: Record<IconName, string> = {
@@ -53,6 +54,8 @@ const PATHS: Record<IconName, string> = {
   sparkles:
     'm12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3ZM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z',
   target: 'M12 3v3m0 12v3M3 12h3m12 0h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
+  globe:
+    'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-18c2.4 2.4 3.8 5.5 3.8 9S14.4 18.6 12 21m0-18C9.6 5.4 8.2 8.5 8.2 12s1.4 6.6 3.8 9M3.4 9h17.2M3.4 15h17.2',
   mic: 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm7-4a7 7 0 0 1-14 0m7 7v3m-3 0h6',
 };
 
