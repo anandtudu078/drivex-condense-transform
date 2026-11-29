@@ -20,6 +20,56 @@ DLQ_TOPIC = os.environ.get("DLQ_TOPIC", "nimo_dlq_telemetry")
 REQUIRED_FIELDS = {"vehicle_id", "speed_kmh", "accel_x", "accel_y", "accel_z"}
 NUMERIC_FIELDS = ("speed_kmh", "accel_x", "accel_y", "accel_z")
 
+# Producers such as the drivex-data-simulator describe the same signals under
+# different names and units. Aliases are resolved onto the canonical contract
+# fields before validation, so the required-field check stays authoritative and
+# nothing downstream has to know which producer a record came from.
+GRAVITY_MPS2 = 9.80665
+
+
+def _to_g(value: float) -> float:
+    """m/s² → g, the unit the contract and the alert thresholds use."""
+    return value / GRAVITY_MPS2
+
+
+def _to_g_vertical(value: float) -> float:
+    """Vertical acceleration m/s² → g including gravity (1.0 g at rest).
+
+    Produces the contract's convention where accel_z ≈ 1.0 while stationary, so
+    g_net = sqrt(ax² + ay² + (az - 1)²) stays near zero for a normal drive.
+    """
+    return 1.0 + value / GRAVITY_MPS2
+
+
+# target -> ((source path, converter), ...). The first source that yields a
+# value wins, and sources are only consulted when the target is missing or None.
+FIELD_ALIASES = {
+    "vehicle_id": (
+        ("asset_id", None),
+        ("device_id", None),
+        ("truck_id", None),
+    ),
+    "accel_x": (("longitudinal_acceleration_mps2", _to_g),),
+    "accel_y": (("lateral_acceleration_mps2", _to_g),),
+    "accel_z": (("vertical_acceleration_mps2", _to_g_vertical),),
+    "lat": (("location.latitude", None),),
+    "lon": (("location.longitude", None),),
+}
+
+# Simulators report a coarse class ("heavy_vehicle"); the scorer switches on the
+# contract's vehicle_type strings, so map the common ones across.
+ASSET_TYPE_ALIASES = {
+    "heavy_vehicle": "truck",
+    "light_vehicle": "car",
+    "two_wheeler": "2w",
+    "motorcycle": "2w",
+    "bus": "van",
+    "car": "car",
+    "truck": "truck",
+    "suv": "suv",
+    "van": "van",
+}
+
 # Alert thresholds — shared with the API's compound scorer.
 OVERSPEED_KMH = 85.0
 HIGH_G = 0.45
@@ -94,6 +144,51 @@ def _finite_number(value) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     return math.isfinite(float(value))
+
+
+def _lookup(payload: dict, path: str):
+    """Resolve a possibly nested source path such as 'location.latitude'."""
+    node = payload
+    for part in path.split("."):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part)
+    return node
+
+
+def normalize_payload(payload: dict) -> dict:
+    """Map producer-specific field names and units onto the contract fields.
+
+    Runs after JSON parsing and before validate_payload(). A source is only
+    used when the target field is missing or None, canonical values are never
+    converted twice, and the raw message written to the DLQ stays unmodified.
+    """
+    if not isinstance(payload, dict):
+        return payload
+
+    normalized = dict(payload)
+    for target, sources in FIELD_ALIASES.items():
+        if normalized.get(target) is not None:
+            continue
+        for path, convert in sources:
+            value = _lookup(payload, path)
+            if value is None:
+                continue
+            # A value of the wrong type is passed through untouched so the
+            # existing validators report it (INVALID_ACCEL_X) instead of this
+            # function raising and killing the consumer loop.
+            normalized[target] = (
+                convert(value) if convert is not None and _finite_number(value) else value
+            )
+            break
+
+    if normalized.get("vehicle_type") is None:
+        asset_type = str(payload.get("asset_type") or "").strip().lower()
+        mapped_type = ASSET_TYPE_ALIASES.get(asset_type)
+        if mapped_type:
+            normalized["vehicle_type"] = mapped_type
+
+    return normalized
 
 
 def validate_payload(payload: dict) -> str | None:
@@ -229,6 +324,10 @@ def main():
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 send_dlq(producer, raw_val, f"INVALID_SCHEMA: {exc}", msg)
                 continue
+
+            # Aliases are resolved before validation; genuinely malformed
+            # records still fail the same checks and reach the DLQ.
+            payload = normalize_payload(payload)
 
             reason = validate_payload(payload)
             if reason:

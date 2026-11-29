@@ -2,6 +2,8 @@ import importlib.util
 import os
 from pathlib import Path
 
+import pytest
+
 # The transform reads its broker settings from the environment at import time.
 os.environ.setdefault("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 os.environ.setdefault("KAFKA_USERNAME", "test")
@@ -84,6 +86,160 @@ def test_obd_fields_are_optional_and_pass_through():
     assert enriched["corridor_progress"] == 0.42
     assert enriched["lat"] == 18.75
     assert enriched["lon"] == 73.4
+
+
+# ----------------------------- normalization -------------------------------
+
+
+def simulator_packet(**overrides):
+    """The drivex-data-simulator contract: asset ids and SI-unit accelerations."""
+    packet = {
+        "schema_version": "1.0",
+        "event_type": "driver_telemetry",
+        "asset_id": "TRUCK_035",
+        "asset_type": "heavy_vehicle",
+        "device_id": "DMS_035",
+        "speed_kmh": 42.0,
+        "longitudinal_acceleration_mps2": 0.3,
+        "lateral_acceleration_mps2": -0.16,
+        "vertical_acceleration_mps2": 0.12,
+        "location": {"latitude": 12.790328, "longitude": 77.463535},
+    }
+    packet.update(overrides)
+    return packet
+
+
+def test_simulator_payload_is_normalized_to_contract_fields():
+    payload = transform.normalize_payload(simulator_packet())
+    assert payload["vehicle_id"] == "TRUCK_035"
+    assert payload["accel_x"] == pytest.approx(0.3 / 9.80665)
+    assert payload["accel_y"] == pytest.approx(-0.16 / 9.80665)
+    assert payload["accel_z"] == pytest.approx(1.0 + 0.12 / 9.80665)
+    assert payload["lat"] == 12.790328
+    assert payload["lon"] == 77.463535
+    assert payload["vehicle_type"] == "truck"
+
+
+def test_acceleration_mps2_is_converted_to_g():
+    payload = transform.normalize_payload(
+        simulator_packet(longitudinal_acceleration_mps2=-9.80665, vertical_acceleration_mps2=0.0)
+    )
+    assert payload["accel_x"] == pytest.approx(-1.0)
+    assert payload["accel_z"] == pytest.approx(1.0)
+
+
+def test_resting_simulator_record_is_not_a_high_g_alert():
+    enriched = transform.evaluate_telemetry(transform.normalize_payload(simulator_packet()))
+    assert enriched["g_net"] < 0.1
+    assert enriched["severity"] == "NORMAL"
+    assert transform.should_alert(enriched) is False
+
+
+def test_canonical_g_values_are_not_converted():
+    payload = transform.normalize_payload(raw_packet(accel_x=-0.5, accel_z=1.0))
+    assert payload["accel_x"] == -0.5
+    assert payload["accel_z"] == 1.0
+
+
+def test_nested_location_is_mapped_to_lat_lon():
+    payload = transform.normalize_payload(simulator_packet())
+    assert (payload["lat"], payload["lon"]) == (12.790328, 77.463535)
+
+    without = simulator_packet()
+    without.pop("location")
+    assert "lat" not in transform.normalize_payload(without)
+
+
+def test_malformed_location_does_not_raise():
+    payload = transform.normalize_payload(simulator_packet(location="not-an-object"))
+    assert "lat" not in payload
+
+
+def test_asset_type_is_mapped_to_vehicle_type():
+    assert transform.normalize_payload(simulator_packet())["vehicle_type"] == "truck"
+    assert (
+        transform.normalize_payload(simulator_packet(asset_type="light_vehicle"))["vehicle_type"]
+        == "car"
+    )
+    assert "vehicle_type" not in transform.normalize_payload(simulator_packet(asset_type="spaceship"))
+
+
+def test_canonical_vehicle_type_wins_over_asset_type():
+    payload = transform.normalize_payload(
+        simulator_packet(vehicle_type="VAN", asset_type="heavy_vehicle")
+    )
+    assert payload["vehicle_type"] == "VAN"
+
+
+def test_non_numeric_acceleration_is_not_converted_and_still_quarantined():
+    payload = transform.normalize_payload(
+        simulator_packet(longitudinal_acceleration_mps2="fast")
+    )
+    assert payload["accel_x"] == "fast"
+    assert transform.validate_payload(payload) == "INVALID_ACCEL_X"
+
+
+def test_simulator_payload_passes_validation_after_normalization():
+    assert transform.validate_payload(transform.normalize_payload(simulator_packet())) is None
+
+
+def test_simulator_payload_would_fail_without_normalization():
+    reason = transform.validate_payload(simulator_packet())
+    assert reason is not None and reason.startswith("MISSING_REQUIRED_FIELDS")
+    assert "accel_x" in reason and "vehicle_id" in reason
+
+
+def test_canonical_values_win_over_aliases():
+    payload = transform.normalize_payload(
+        raw_packet(asset_id="TRUCK_999", longitudinal_acceleration_mps2=9.9)
+    )
+    assert payload["vehicle_id"] == "DL01AB1234"
+    assert payload["accel_x"] == 0.05
+
+
+def test_none_target_is_treated_as_missing():
+    payload = transform.normalize_payload(raw_packet(vehicle_id=None, asset_id="TRUCK_035"))
+    assert payload["vehicle_id"] == "TRUCK_035"
+
+
+def test_vehicle_id_falls_back_to_device_id_then_truck_id():
+    payload = simulator_packet()
+    payload.pop("asset_id")
+    assert transform.normalize_payload(payload)["vehicle_id"] == "DMS_035"
+
+    payload.pop("device_id")
+    payload["truck_id"] = "TRK_001"
+    assert transform.normalize_payload(payload)["vehicle_id"] == "TRK_001"
+
+
+def test_normalization_does_not_mutate_the_source_payload():
+    source = simulator_packet()
+    transform.normalize_payload(source)
+    assert "vehicle_id" not in source and "accel_x" not in source
+
+
+def test_non_object_payload_passes_through_unchanged():
+    assert transform.normalize_payload(["not", "an", "object"]) == ["not", "an", "object"]
+    assert transform.validate_payload(transform.normalize_payload(["x"])) == "NOT_AN_OBJECT"
+
+
+def test_field_still_missing_after_normalization_is_quarantined():
+    payload = transform.normalize_payload(simulator_packet())
+    payload.pop("accel_y")
+    assert transform.validate_payload(payload) == "MISSING_REQUIRED_FIELDS: accel_y"
+
+
+def test_invalid_values_after_normalization_still_quarantined():
+    assert (
+        transform.validate_payload(transform.normalize_payload(simulator_packet(speed_kmh="fast")))
+        == "INVALID_SPEED_KMH"
+    )
+    assert (
+        transform.validate_payload(
+            transform.normalize_payload(simulator_packet(asset_id="   "))
+        )
+        == "INVALID_VEHICLE_ID"
+    )
 
 
 # ------------------------------- routing -----------------------------------
