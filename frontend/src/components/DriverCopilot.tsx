@@ -3,6 +3,7 @@ import { playChime, primeAudio, speakText } from '../lib/audio';
 import {
     breakMinutesRemaining,
     breakOverdueMinutes,
+    hasDriveDuration,
     safeSpeedLimit,
 } from '../lib/driver';
 import { formatSpeed, formatDuration, riskTone, titleCase } from '../lib/format';
@@ -253,9 +254,13 @@ export function DriverCopilot({
     const overLimit = vehicle.speed_kmh > limit;
     const tone = riskTone(vehicle.risk_level);
     const trend = (vehicle.risk_trend ?? 'STABLE') as RiskTrend;
-    const remaining = breakMinutesRemaining(vehicle.drive_duration_mins);
-    const overdue = breakOverdueMinutes(vehicle.drive_duration_mins);
-    const fatigueProgress = Math.min(100, (vehicle.drive_duration_mins / 120) * 100);
+    const driveMinutes = hasDriveDuration(vehicle.drive_duration_mins)
+        ? vehicle.drive_duration_mins
+        : null;
+    const remaining = driveMinutes === null ? 0 : breakMinutesRemaining(driveMinutes);
+    const overdue = driveMinutes === null ? 0 : breakOverdueMinutes(driveMinutes);
+    const fatigueProgress =
+        driveMinutes === null ? 0 : Math.min(100, (driveMinutes / 120) * 100);
 
     const activeDispatch =
         lastAck &&
@@ -428,9 +433,13 @@ export function DriverCopilot({
                 <section className={`copilot-metric copilot-break${overdue > 0 ? ' is-over' : ''}`}>
                     <span className="copilot-metric__label">Break countdown</span>
                     <div className="copilot-break__value num">
-                        {overdue > 0 ? overdue : remaining}
+                        {driveMinutes === null ? '—' : overdue > 0 ? overdue : remaining}
                         <span className="copilot-break__unit">
-                            {overdue > 0 ? 'min overdue' : 'min to break'}
+                            {driveMinutes === null
+                                ? 'drive time unavailable'
+                                : overdue > 0
+                                  ? 'min overdue'
+                                  : 'min to break'}
                         </span>
                     </div>
                     <div className="copilot-break__track" aria-hidden="true">
@@ -440,9 +449,11 @@ export function DriverCopilot({
                         />
                     </div>
                     <p className="copilot-break__meta">
-                        {overdue > 0
-                            ? `Drive time ${formatDuration(vehicle.drive_duration_mins)} — take a 15-minute break now.`
-                            : `Drive time ${formatDuration(vehicle.drive_duration_mins)} of the 120-minute limit.`}
+                        {driveMinutes === null
+                            ? 'This vehicle does not report drive time, so no break countdown is available.'
+                            : overdue > 0
+                              ? `Drive time ${formatDuration(driveMinutes)} — take a 15-minute break now.`
+                              : `Drive time ${formatDuration(driveMinutes)} of the 120-minute limit.`}
                     </p>
                 </section>
             </div>

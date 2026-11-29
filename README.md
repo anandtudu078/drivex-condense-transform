@@ -271,6 +271,7 @@ Recommended fields:
 |---|---|---|
 | `vehicle_type` | string | `CAR`, `SUV`, `TRUCK`, `VAN`, `BIKE`; selects risk thresholds. |
 | `weather` | string | `clear`, `rain`, `fog`, `snow`, `storm`, `hail`. |
+| `trip_id` | string | With no `drive_duration_mins`, the transform derives one from how long the trip has been streaming. |
 | `drive_duration_mins` | number | Fatigue and co-pilot break countdown. |
 | `lat`, `lon` | number | Map position; otherwise corridor progress is used. |
 | `heading_deg` | number | Marker heading. |
@@ -280,6 +281,8 @@ Recommended fields:
 | `battery_v` | number | OBD-II system voltage. |
 | `dtc_code` | string or null | `P0217` over-temperature, `P0562` low voltage. |
 | `timestamp` | ISO 8601 string | Event time. |
+
+Producers such as the data simulator are normalized before validation: `asset_id` (falling back to `device_id`, then `truck_id`) → `vehicle_id`, longitudinal/lateral/vertical acceleration in m/s² → `accel_x/y/z` in g, nested `location.latitude`/`longitude` → `lat`/`lon`, and `asset_type` → `vehicle_type`. Canonical values are never overwritten.
 
 The transform adds `g_net`, `severity`, `event_type`, `risk_flags`, `alert_category` and `transform_ts_ms`. Invalid JSON, missing fields, non-finite numerics or bad optional OBD fields are routed to the DLQ with a reason such as `INVALID_SPEED_KMH` or `INVALID_DTC_CODE`.
 

@@ -99,6 +99,7 @@ def simulator_packet(**overrides):
         "asset_id": "TRUCK_035",
         "asset_type": "heavy_vehicle",
         "device_id": "DMS_035",
+        "trip_id": "TRIP_0001",
         "speed_kmh": 42.0,
         "longitudinal_acceleration_mps2": 0.3,
         "lateral_acceleration_mps2": -0.16,
@@ -270,6 +271,70 @@ def test_fatigue_threshold_is_routed():
     enriched = transform.evaluate_telemetry(raw_packet(drive_duration_mins=135.0))
     assert enriched["event_type"] == "FATIGUE_CHECK"
     assert transform.should_alert(enriched) is True
+
+
+def test_fatigue_flags_at_exactly_the_limit():
+    enriched = transform.evaluate_telemetry(raw_packet(drive_duration_mins=120.0))
+    assert enriched["event_type"] == "FATIGUE_CHECK"
+    assert "FATIGUE_120MIN" in enriched["risk_flags"]
+    assert transform.should_alert(enriched) is True
+
+
+# --------------------------- drive-time derivation --------------------------
+
+
+def test_missing_drive_duration_is_derived_from_the_trip_clock():
+    clock = transform.TripClock()
+    packet = {"vehicle_id": "TRUCK_035", "trip_id": "TRIP_1"}
+
+    first = transform.derive_drive_duration(packet, clock=clock, now=1000.0)
+    later = transform.derive_drive_duration(packet, clock=clock, now=1000.0 + 90 * 60)
+
+    assert first["drive_duration_mins"] == 0.0
+    assert later["drive_duration_mins"] == 90.0
+    assert "drive_duration_mins" not in packet
+
+
+def test_trip_clock_resets_after_an_idle_break():
+    clock = transform.TripClock(idle_reset_s=60.0)
+    clock.minutes_for("TRIP_1", now=0.0)
+    assert clock.minutes_for("TRIP_1", now=30.0) == 0.5
+    assert clock.minutes_for("TRIP_1", now=30.0 + 600.0) == 0.0
+
+
+def test_reported_drive_duration_is_never_overridden():
+    clock = transform.TripClock()
+    payload = transform.derive_drive_duration(
+        {"vehicle_id": "TRUCK_035", "trip_id": "TRIP_1", "drive_duration_mins": 74.5},
+        clock=clock,
+        now=0.0,
+    )
+    assert payload["drive_duration_mins"] == 74.5
+    assert clock.minutes_for("TRIP_1", now=600.0) == 0.0
+
+
+def test_payload_without_trip_id_keeps_missing_drive_duration():
+    clock = transform.TripClock()
+    for packet in (
+        {"vehicle_id": "TRUCK_035"},
+        {"vehicle_id": "TRUCK_035", "trip_id": None},
+        {"vehicle_id": "TRUCK_035", "trip_id": "   "},
+    ):
+        assert "drive_duration_mins" not in transform.derive_drive_duration(
+            packet, clock=clock, now=0.0
+        )
+
+
+def test_derived_duration_drives_the_fatigue_rule():
+    clock = transform.TripClock()
+    payload = transform.normalize_payload(simulator_packet(trip_id="TRIP_1"))
+    clock.minutes_for("TRIP_1", now=0.0)
+
+    refreshed = transform.derive_drive_duration(payload, clock=clock, now=125 * 60.0)
+    enriched = transform.evaluate_telemetry(refreshed)
+
+    assert enriched["event_type"] == "FATIGUE_CHECK"
+    assert any(flag.startswith("FATIGUE_") for flag in enriched["risk_flags"])
 
 
 def test_harsh_brake_uses_weather_adjusted_threshold():

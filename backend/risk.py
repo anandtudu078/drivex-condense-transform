@@ -166,7 +166,9 @@ def evaluate_score(window: Iterable[dict], latest: dict) -> tuple[int, list[str]
     score = 100.0 - (penalty / len(packets)) * 10.0
 
     duration = _num(latest.get("drive_duration_mins"))
-    if duration > FATIGUE_MINS:
+    # Same inclusive boundary as score_reasons / build_dispatch / the transform,
+    # so 120.0 minutes is fatigued everywhere rather than only in some views.
+    if duration >= FATIGUE_MINS:
         score -= min(16.0, (duration - FATIGUE_MINS) * 0.3)
 
     # Active fault conditions are immediate penalties, not just window noise.
