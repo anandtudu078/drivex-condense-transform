@@ -26,10 +26,20 @@ export function safeSpeedLimit(vehicleType: string, weather: string): number {
   return Math.round(base * factor);
 }
 
+/** Telemetry may omit the drive time or send a non-finite value; treat it as 0. */
+function safeDriveMinutes(driveMinutes: number): number {
+  return Number.isFinite(driveMinutes) ? Math.max(0, driveMinutes) : 0;
+}
+
 export function breakMinutesRemaining(driveMinutes: number): number {
-  return Math.max(0, Math.ceil(FATIGUE_LIMIT_MINS - driveMinutes));
+  return Math.max(0, Math.ceil(FATIGUE_LIMIT_MINS - safeDriveMinutes(driveMinutes)));
 }
 
 export function breakOverdueMinutes(driveMinutes: number): number {
-  return Math.max(0, Math.ceil(driveMinutes - FATIGUE_LIMIT_MINS));
+  return Math.max(0, Math.ceil(safeDriveMinutes(driveMinutes) - FATIGUE_LIMIT_MINS));
+}
+
+/** False when the vehicle's telemetry does not report drive time at all. */
+export function hasDriveDuration(driveMinutes: number | null | undefined): driveMinutes is number {
+  return typeof driveMinutes === 'number' && Number.isFinite(driveMinutes);
 }

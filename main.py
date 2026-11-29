@@ -77,6 +77,10 @@ FATIGUE_MINS = 120.0
 ENGINE_TEMP_C = 105.0
 BATTERY_V = 12.0
 
+# A trip that has not been heard from for this long is treated as a new trip
+# when its id shows up again, so an overnight break is not counted as driving.
+TRIP_IDLE_RESET_S = 6 * 3600.0
+
 BASE_THRESHOLDS = {
     "car": {"brake": -0.45, "corner": 0.40, "crash": 2.50},
     "truck": {"brake": -0.32, "corner": 0.28, "crash": 2.20},
@@ -191,6 +195,56 @@ def normalize_payload(payload: dict) -> dict:
     return normalized
 
 
+class TripClock:
+    """Wall-clock drive time for producers that send a trip id but no duration.
+
+    The transform is stateless between records, so the only signal available is
+    how long this process has been seeing a given trip. Each trip starts at zero
+    when first observed and accumulates while records keep arriving.
+    """
+
+    def __init__(self, idle_reset_s: float = TRIP_IDLE_RESET_S) -> None:
+        self.idle_reset_s = idle_reset_s
+        self._started: dict[str, tuple[float, float]] = {}
+
+    def minutes_for(self, trip_id: str, now: float | None = None) -> float:
+        now = time.monotonic() if now is None else now
+        started, last_seen = self._started.get(trip_id, (now, now))
+        if now - last_seen > self.idle_reset_s:
+            started = now
+        self._started[trip_id] = (started, now)
+        return round(max(0.0, now - started) / 60.0, 1)
+
+    def reset(self) -> None:
+        self._started.clear()
+
+
+TRIP_CLOCK = TripClock()
+
+
+def derive_drive_duration(
+    payload: dict, clock: TripClock | None = None, now: float | None = None
+) -> dict:
+    """Fill in drive time for producers that only report which trip is active.
+
+    A duration the producer does send is never overridden. Records with no
+    trip id are left untouched, matching the previous behaviour for producers
+    that cannot report fatigue at all.
+    """
+    if not isinstance(payload, dict) or payload.get("drive_duration_mins") is not None:
+        return payload
+
+    trip_id = payload.get("trip_id")
+    if not isinstance(trip_id, str) or not trip_id.strip():
+        return payload
+
+    updated = dict(payload)
+    updated["drive_duration_mins"] = (clock or TRIP_CLOCK).minutes_for(
+        trip_id.strip(), now
+    )
+    return updated
+
+
 def validate_payload(payload: dict) -> str | None:
     """Return a DLQ reason, or None when the record is safe to transform."""
     if not isinstance(payload, dict):
@@ -267,7 +321,7 @@ def evaluate_telemetry(data: dict) -> dict:
         driving_flags.append(f"OVERSPEED_{speed:.0f}KMH")
     if g_net > HIGH_G:
         driving_flags.append(f"HIGH_G_{g_net:.2f}")
-    if drive_mins > FATIGUE_MINS:
+    if drive_mins >= FATIGUE_MINS:
         driving_flags.append(f"FATIGUE_{drive_mins:.0f}MIN")
 
     engine_temp = data.get("engine_temp_c")
@@ -328,6 +382,7 @@ def main():
             # Aliases are resolved before validation; genuinely malformed
             # records still fail the same checks and reach the DLQ.
             payload = normalize_payload(payload)
+            payload = derive_drive_duration(payload)
 
             reason = validate_payload(payload)
             if reason:

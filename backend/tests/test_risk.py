@@ -55,6 +55,11 @@ def test_fatigue_multiplies_event_penalty_and_is_reported():
     assert "Driver fatigue (140 mins)" in tired_reasons
 
 
+def test_fatigue_reason_is_reported_at_exactly_the_limit():
+    reasons = score_reasons(packet(drive_duration_mins=120.0))
+    assert "Driver fatigue (120 mins)" in reasons
+
+
 def test_elevated_g_force_is_a_reason():
     reasons = score_reasons(packet(g_net=0.62, event_type="SHARP_CORNER", accel_y=0.62))
     assert any(reason.startswith("Elevated g-force (0.62g)") for reason in reasons)
