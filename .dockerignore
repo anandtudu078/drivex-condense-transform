@@ -1,0 +1,25 @@
+# Build context hygiene for the transform/API images.
+# .env holds live Kafka credentials and must never enter the build context.
+.env
+.env.*
+!.env.example
+
+.git
+.gitignore
+.idea
+.vscode
+.freebuff
+
+.venv
+venv
+env
+__pycache__
+*.py[cod]
+.pytest_cache
+
+frontend
+simulator
+scripts
+
+*.md
+LICENSE

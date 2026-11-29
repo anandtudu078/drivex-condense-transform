@@ -388,6 +388,21 @@ Other behavior:
 - **Voice ack** listens for “acknowledged” through browser speech recognition (microphone permission required).
 - The Bluetooth bar is a status toggle (`Ready (Helmet / Cab HFP)` / `Muted`); it does not pair hardware itself.
 
+### Spoken languages
+
+The globe selector in the header switches the language used for **spoken** output and for **voice input**: English, हिन्दी (Hindi), Hinglish, தமிழ் (Tamil), తెలుగు (Telugu) and ਪੰਜਾਬੀ (Punjabi). The choice is saved in `localStorage` (`drivex.language`) and applies to both the Manager Hub voice commander and the in-cab co-pilot.
+
+| Setting | Speech tag | Notes |
+|---|---|---|
+| English | `en-IN` | Default; Indian-English voice when installed |
+| Hindi | `hi-IN` | Devanagari phrases |
+| Hinglish | `hi-IN` | Hindi voice, Latin script (“speed kam karein”) |
+| Tamil | `ta-IN` | Tamil script phrases |
+| Telugu | `te-IN` | Telugu script phrases |
+| Punjabi | `pa-IN` | Gurmukhi script phrases |
+
+Voice commands are understood in English plus native keywords (for example “हाई रिस्क दिखाओ”, “అన్నీ చూపించు”, “ਸਾਰੇ ਦਿਖਾਓ”), so operators can mix languages. Only voice is localised — panel labels stay in English. Speech synthesis needs the matching system voice: Chrome/Edge/Android usually have Hindi and Tamil voices, Telugu and Punjabi may need the OS language pack installed; if a voice is missing the browser reads the text with its default voice.
+
 > The demo fleet currently contains `CAR`, `SUV`, `VAN` and `TRUCK`. `BIKE` is fully supported by the selector, badge and limit table when a bike is present in the stream.
 
 ---
@@ -449,14 +464,44 @@ It exits non-zero if any check fails. Vehicle-dependent checks are reported as `
 
 ## Containers
 
-The root `Dockerfile` builds the Kafka transform:
+One image per pipeline stage, plus a compose file that wires them together.
+
+| Image | Dockerfile | Serves |
+|---|---|---|
+| `drivex-transform` | `Dockerfile` | Kafka transform: validate → clean / alert / DLQ |
+| `drivex-api` | `backend/Dockerfile` | FastAPI bridge, scoring, dispatch, `/ws/telemetry` |
+| `drivex-web` | `frontend/Dockerfile` | nginx serving the SPA and proxying `/api` + `/ws` to the API |
+
+All three read `KAFKA_*` from the environment (never baked into an image), and the web image knows no credentials at all.
+
+### Whole pipeline with compose
+
+```bash
+docker compose up --build
+# dashboard: http://localhost:8080   API: http://localhost:8000/health
+```
+
+Compose passes `.env` to the transform and API, and sets `BACKEND_UPSTREAM=api:8000` for nginx. Change the published port with `HTTP_SERVER_PORT`. Kafka itself stays external — point `KAFKA_BOOTSTRAP_SERVERS` at the shared broker.
+
+### Individual images
 
 ```bash
 docker build -t drivex-transform .
 docker run --rm --env-file .env drivex-transform
+
+docker build -t drivex-api -f backend/Dockerfile .
+docker run --rm --env-file .env -p 8000:8000 drivex-api
 ```
 
-The API is run separately (for example with `uvicorn backend.main:app --host 0.0.0.0 --port 8000`) using the same `.env`. `frontend/Dockerfile` builds the SPA behind nginx; its upstream is `${BACKEND_UPSTREAM}`, so provide a resolved nginx configuration for your deployment target.
+`frontend/Dockerfile` builds the SPA and ships `nginx.conf` as `/etc/nginx/templates/default.conf.template`. The nginx entrypoint substitutes `${BACKEND_UPSTREAM}` at container start (scoped by `NGINX_ENVSUBST_FILTER` so nginx's own `$host`/`$uri` variables are untouched), so the same image works against any backend host:
+
+```bash
+docker build -t drivex-web ./frontend \
+  --build-arg VITE_API_BASE="" --build-arg VITE_WS_PATH=/ws/telemetry
+docker run --rm -p 8080:80 -e BACKEND_UPSTREAM=host.docker.internal:8000 drivex-web
+```
+
+Both the API and the web image expose a `HEALTHCHECK` (`/health` and `/healthz`). The API runs a single uvicorn worker on purpose: fleet state, rolling windows and dispatch history are in-process.
 
 ---
 
